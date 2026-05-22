@@ -25,6 +25,14 @@ export default function Story({ session, onUpdate, onMusicPrompt, onReset }: Pro
   const [err, setErr] = useState<string | null>(null);
   const musicSent = useRef(false);
   const aborter = useRef<AbortController | null>(null);
+  const proseRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!streaming) return;
+    const el = proseRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [prose, streaming]);
 
   const stageIndex = session.history.length;
   const isFinished = stageIndex >= TRAJECTORY.length;
@@ -148,7 +156,7 @@ export default function Story({ session, onUpdate, onMusicPrompt, onReset }: Pro
     return (
       <div className="card fade-in">
         <div className="scene-title"><span>fin.</span></div>
-        <div className="prose">
+        <div className="prose" ref={proseRef}>
           {session.history.map((h, i) => (
             <div key={i} style={{ marginBottom: "2.4em" }}>
               <div className="scene-title">{TRAJECTORY[h.stageIndex]?.label}</div>
@@ -183,7 +191,7 @@ export default function Story({ session, onUpdate, onMusicPrompt, onReset }: Pro
 
       {showCard && (
         <div className="card fade-in">
-          <div className="prose">
+          <div className="prose" ref={proseRef}>
             {prose.split(/\n\n+/).filter(Boolean).map((p, i) => (
               <p key={i}>{p}{streaming && i === proseLastIndex(prose) ? <span className="caret">▍</span> : null}</p>
             ))}

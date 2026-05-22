@@ -57,6 +57,17 @@ body {
   backdrop-filter: blur(8px);
 }
 
+.prose {
+  max-height: calc(100vh - 320px);
+  min-height: 200px;
+  overflow-y: auto;
+  padding-right: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(201, 169, 110, 0.25) transparent;
+}
+.prose::-webkit-scrollbar { width: 6px; }
+.prose::-webkit-scrollbar-thumb { background: rgba(201, 169, 110, 0.25); border-radius: 3px; }
+.prose::-webkit-scrollbar-track { background: transparent; }
 .prose p { margin: 0 0 1em; }
 .prose p:first-of-type::first-letter {
   font-size: 3.2em;
