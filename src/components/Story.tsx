@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { stageAt, TRAJECTORY } from "../lib/trajectory";
 import type { Profile, Session, StoryTurn } from "../lib/profile";
+import { stagePrompt } from "../lib/music-prompt";
 
 interface Props {
   session: Session;
@@ -49,7 +50,7 @@ export default function Story({ session, onUpdate, onMusicPrompt, onReset }: Pro
       if (!r.ok) throw new Error(await r.text());
       const data = (await r.json()) as BeatResponse;
       setCurrent(data);
-      onMusicPrompt(deriveMusicPrompt(stage.id, data.prose, session.profile));
+      onMusicPrompt(stagePrompt(stage.id, data.prose, session.profile));
     } catch (e: unknown) {
       const m = e instanceof Error ? e.message : String(e);
       setErr(m);
@@ -149,19 +150,3 @@ export default function Story({ session, onUpdate, onMusicPrompt, onReset }: Pro
 }
 
 const dedupe = (xs: string[]) => Array.from(new Set(xs.map((s) => s.toLowerCase()))).map((s) => s);
-
-const deriveMusicPrompt = (stageId: string, prose: string, profile: Profile): string => {
-  const palette: Record<string, string> = {
-    ordinary: "ambient, warm felt piano, soft room tone, dawn-light, gently melancholic",
-    call: "cinematic ambient, a single distant horn, low strings rising, sense of summons",
-    threshold: "drifting pads, sparse harp, breath of wind, crossing-over atmosphere",
-    trial_attachment: "minor key cello, slow heartbeat percussion, weight and release",
-    trial_shadow: "dark ambient, low drone, distant choir, tension without resolution",
-    revelation: "luminous strings, suspended chord opening upward, awe and stillness",
-    transformation: "rhythmic, hopeful piano arpeggios, building strings, quiet resolve",
-    return: "warm acoustic guitar, soft piano, homecoming, gratitude, gentle closing",
-  };
-  const base = palette[stageId] ?? "ambient instrumental";
-  const snippet = prose.replace(/\s+/g, " ").slice(0, 140);
-  return `${base}. Mood for a literary scene: ${snippet}. Reader is ${profile.name}. Instrumental, no vocals, loopable.`;
-};

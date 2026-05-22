@@ -17,12 +17,13 @@ export interface StoryTurn {
 }
 
 export interface Session {
+  id?: string; // server-side session id (uuid) — set once /api/session POST succeeds
   profile: Profile;
   history: StoryTurn[];
   createdAt: number;
 }
 
-const KEY = "unfolding.session.v1";
+const KEY = "unfolding.session.v2";
 
 export const loadSession = (): Session | null => {
   try {

@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { OPENING_QUESTIONS, type Profile } from "../lib/profile";
+import { onboardingPrompt } from "../lib/music-prompt";
 
 interface Props {
   onComplete: (p: Profile) => void;
+  onMusicPrompt: (p: string) => void;
 }
 
-export default function Onboarding({ onComplete }: Props) {
+export default function Onboarding({ onComplete, onMusicPrompt }: Props) {
   const [idx, setIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [value, setValue] = useState("");
@@ -20,6 +22,7 @@ export default function Onboarding({ onComplete }: Props) {
     const updated = { ...answers, [q.key]: v };
     setAnswers(updated);
     setValue("");
+    onMusicPrompt(onboardingPrompt(updated, q.key));
     if (isLast) {
       const { name, age, ...rest } = updated;
       onComplete({
