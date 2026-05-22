@@ -1,5 +1,12 @@
-// Generate the next story beat tailored to the profile + history.
-// Calls OpenRouter and returns prose + 2-3 choices + extracted traits.
+// Streaming story endpoint. The model writes prose first, then a sentinel,
+// then a small JSON tail with choices/traits/note. We forward the raw text
+// stream to the client; the client renders prose progressively and parses
+// the tail after the sentinel.
+//
+// Wire format (text/plain, chunked):
+//   <prose tokens...>
+//   <<<META>>>
+//   {"choices":[...], "traits":[...], "note":"..."}
 
 interface ProfileIn {
   name: string;
@@ -21,6 +28,8 @@ interface Body {
   isFinal: boolean;
 }
 
+const SENTINEL = "<<<META>>>";
+
 const SYSTEM = `You are a literary author writing a deeply personal second-person story for one reader. The reader has shared real things about their life; treat them with the reverence of a wise friend. The arc is fixed (a spiritual journey of becoming), but the setting, genre, imagery and tone must be tailored to *this* reader.
 
 RULES:
@@ -33,14 +42,15 @@ RULES:
 - The stage's developmental task is the *real* subject. The plot is the vessel.
 - If the final stage: no choices. End with one sentence directly addressing the reader by name.
 
-Return STRICT JSON only:
-{
-  "prose": "the story beat in flowing prose",
-  "choices": ["choice 1 (in-world, present-tense, ~6-12 words)", "choice 2", "choice 3"],
-  "traits": ["one-or-two-word trait inferred from any prior choice, if any", "..."],
-  "note": "a single sentence about who the reader is becoming, written in third person"
-}
-If final stage, return choices: [].`;
+OUTPUT FORMAT — STRICT:
+1. First, write ONLY the prose for this beat. No preamble, no header, no quotes.
+2. Then, on a new line, write the literal string ${SENTINEL}
+3. Then, on the next line, a single JSON object:
+   {"choices": ["choice 1 (in-world, present-tense, ~6-12 words)", "choice 2", "choice 3"],
+    "traits": ["one-or-two-word trait inferred from any prior choice, if any"],
+    "note": "a single sentence about who the reader is becoming, written in third person"}
+
+If this is the final stage, "choices" must be []. Do not write anything after the JSON object.`;
 
 const buildUser = (b: Body): string => {
   const p = b.profile;
@@ -78,28 +88,23 @@ Developmental task: ${b.stage.task}
 Stage guidance: ${b.stage.prompt}
 ${b.isFinal ? "\nThis is the FINAL beat. No choices. Close the book." : ""}
 
-Write the next beat now. Return JSON only.`;
+Write the next beat now. Remember: prose, then ${SENTINEL} on its own line, then the JSON tail.`;
 };
 
 export default async function handler(req: Request): Promise<Response> {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
 
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) return jsonErr("OPENROUTER_API_KEY missing", 500);
+  if (!apiKey) return new Response(JSON.stringify({ error: "OPENROUTER_API_KEY missing" }), { status: 500 });
 
   let body: Body;
   try {
     body = (await req.json()) as Body;
   } catch {
-    return jsonErr("invalid json", 400);
+    return new Response(JSON.stringify({ error: "invalid json" }), { status: 400 });
   }
 
-  const messages = [
-    { role: "system", content: SYSTEM },
-    { role: "user", content: buildUser(body) },
-  ];
-
-  const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+  const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -109,43 +114,71 @@ export default async function handler(req: Request): Promise<Response> {
     },
     body: JSON.stringify({
       model: "anthropic/claude-sonnet-4.5",
-      messages,
+      stream: true,
       temperature: 0.9,
       max_tokens: 1400,
-      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: buildUser(body) },
+      ],
     }),
+    signal: req.signal,
   });
 
-  if (!r.ok) {
-    const t = await r.text();
-    return jsonErr(`openrouter ${r.status}: ${t.slice(0, 400)}`, 502);
+  if (!upstream.ok || !upstream.body) {
+    const t = await upstream.text().catch(() => "");
+    return new Response(`openrouter ${upstream.status}: ${t.slice(0, 400)}`, { status: 502 });
   }
 
-  const data = (await r.json()) as {
-    choices?: { message?: { content?: string } }[];
-  };
-  const raw = data.choices?.[0]?.message?.content ?? "";
+  // Transform OpenRouter SSE → plain text stream of `delta.content` chunks.
+  const out = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = upstream.body!.getReader();
+      const decoder = new TextDecoder();
+      const encoder = new TextEncoder();
+      let buf = "";
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, idx).trim();
+            buf = buf.slice(idx + 1);
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (data === "[DONE]") {
+              controller.close();
+              return;
+            }
+            try {
+              const j = JSON.parse(data) as {
+                choices?: { delta?: { content?: string } }[];
+              };
+              const piece = j.choices?.[0]?.delta?.content;
+              if (piece) controller.enqueue(encoder.encode(piece));
+            } catch {
+              // ignore non-JSON keepalive frames
+            }
+          }
+        }
+        controller.close();
+      } catch (e) {
+        controller.error(e);
+      }
+    },
+  });
 
-  let parsed: { prose: string; choices: string[]; traits?: string[]; note?: string };
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    // Try to salvage JSON from a markdown-fenced response.
-    const m = raw.match(/\{[\s\S]*\}/);
-    if (!m) return jsonErr("model returned non-JSON", 502);
-    parsed = JSON.parse(m[0]);
-  }
-
-  return new Response(JSON.stringify(parsed), {
+  return new Response(out, {
     status: 200,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Transfer-Encoding": "chunked",
+      "X-Sentinel": SENTINEL,
+    },
   });
 }
-
-const jsonErr = (message: string, status: number) =>
-  new Response(JSON.stringify({ error: message }), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
 
 export const config = { runtime: "edge" };

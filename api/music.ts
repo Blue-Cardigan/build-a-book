@@ -1,27 +1,22 @@
-// Generate an ambient music track for the current scene via ElevenLabs Music.
-// Returns audio/mpeg bytes directly (streamed-as-bytes).
+// Streaming music endpoint. GET so <audio src="..."> can consume it directly:
+// playback starts as soon as ElevenLabs begins emitting bytes (~1-3s)
+// instead of waiting for full composition (~5-12s).
+//
+//   GET /api/music?prompt=<text>&ms=<duration>
 
-interface Body {
-  prompt: string;
-  durationMs?: number; // 10000 - 300000
-}
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
 export default async function handler(req: Request): Promise<Response> {
-  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
-
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) return new Response("ELEVENLABS_API_KEY missing", { status: 500 });
 
-  let body: Body;
-  try {
-    body = (await req.json()) as Body;
-  } catch {
-    return new Response("invalid json", { status: 400 });
-  }
+  const u = new URL(req.url);
+  const prompt = u.searchParams.get("prompt");
+  if (!prompt) return new Response("prompt required", { status: 400 });
+  const durationMs = clamp(Number(u.searchParams.get("ms") ?? 20000), 10000, 300000);
 
-  const durationMs = clamp(body.durationMs ?? 60000, 10000, 300000);
-
-  const r = await fetch("https://api.elevenlabs.io/v1/music", {
+  // Forward client cancellation upstream so a superseded request is dropped.
+  const upstream = await fetch("https://api.elevenlabs.io/v1/music/stream", {
     method: "POST",
     headers: {
       "xi-api-key": apiKey,
@@ -29,26 +24,25 @@ export default async function handler(req: Request): Promise<Response> {
       Accept: "audio/mpeg",
     },
     body: JSON.stringify({
-      prompt: body.prompt,
+      prompt,
       music_length_ms: durationMs,
     }),
+    signal: req.signal,
   });
 
-  if (!r.ok) {
-    const t = await r.text();
-    return new Response(`elevenlabs ${r.status}: ${t.slice(0, 400)}`, { status: 502 });
+  if (!upstream.ok) {
+    const t = await upstream.text().catch(() => "");
+    return new Response(`elevenlabs ${upstream.status}: ${t.slice(0, 400)}`, { status: 502 });
   }
 
-  // Forward audio bytes to client.
-  return new Response(r.body, {
+  return new Response(upstream.body, {
     status: 200,
     headers: {
       "Content-Type": "audio/mpeg",
       "Cache-Control": "no-store",
+      "Transfer-Encoding": "chunked",
     },
   });
 }
-
-const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
 export const config = { runtime: "edge" };

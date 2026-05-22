@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 
 interface Props {
-  prompt: string | null; // when this changes, a new track is generated and crossfaded in
+  prompt: string | null;
   enabled: boolean;
   onToggle: () => void;
 }
 
-// Crossfade between two <audio> elements so prompt-shifts feel like a tide,
-// not a cut. The element currently audible is tracked by `activeIdx`.
+// Crossfades between two <audio> elements pointed at the streaming
+// /api/music endpoint. Playback begins as soon as bytes arrive from
+// ElevenLabs; the previous track keeps looping under it until the
+// incoming track has buffered enough to play.
 export default function Music({ prompt, enabled, onToggle }: Props) {
   const aRef = useRef<HTMLAudioElement | null>(null);
   const bRef = useRef<HTMLAudioElement | null>(null);
@@ -17,60 +19,54 @@ export default function Music({ prompt, enabled, onToggle }: Props) {
   const pendingPlayRef = useRef<(() => Promise<void>) | null>(null);
 
   const TARGET_VOLUME = 0.32;
-  const FADE_MS = 1200;
+  const FADE_MS = 1400;
 
-  // Generate + crossfade a new track whenever prompt changes.
   useEffect(() => {
     if (!enabled || !prompt || prompt === lastPromptRef.current) return;
     lastPromptRef.current = prompt;
     let cancelled = false;
 
-    (async () => {
-      setStatus((s) => (s === "playing" ? "playing" : "loading"));
+    const incoming = activeIdx === 0 ? bRef.current : aRef.current;
+    const outgoing = activeIdx === 0 ? aRef.current : bRef.current;
+    if (!incoming) return;
+
+    setStatus((s) => (s === "playing" ? "playing" : "loading"));
+
+    // Setting src triggers an HTTP GET; assigning a new src to the same element
+    // (or to "") aborts the previous one. We point the *incoming* element at
+    // the new prompt so the outgoing keeps audible while we wait for canplay.
+    incoming.src = `/api/music?prompt=${encodeURIComponent(prompt)}&ms=20000`;
+    incoming.loop = true;
+    incoming.volume = 0;
+
+    const onCanPlay = async () => {
+      if (cancelled) return;
       try {
-        const r = await fetch("/api/music", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt, durationMs: 60000 }),
-        });
-        if (!r.ok) throw new Error(await r.text());
-        const blob = await r.blob();
-        if (cancelled) return;
-        const url = URL.createObjectURL(blob);
-
-        const incoming = activeIdx === 0 ? bRef.current : aRef.current;
-        const outgoing = activeIdx === 0 ? aRef.current : bRef.current;
-        if (!incoming) return;
-
-        incoming.src = url;
-        incoming.loop = true;
-        incoming.volume = 0;
-
-        const tryPlay = async () => {
-          try {
-            await incoming.play();
-            setStatus("playing");
-            crossfade(incoming, outgoing);
-            setActiveIdx((i) => (i === 0 ? 1 : 0));
-            pendingPlayRef.current = null;
-          } catch {
-            setStatus("blocked");
-            pendingPlayRef.current = tryPlay;
-          }
-        };
-        await tryPlay();
-      } catch (e) {
-        console.warn("music gen failed", e);
-        if (!cancelled) setStatus("error");
+        await incoming.play();
+        setStatus("playing");
+        crossfade(incoming, outgoing);
+        setActiveIdx((i) => (i === 0 ? 1 : 0));
+        pendingPlayRef.current = null;
+      } catch {
+        setStatus("blocked");
+        pendingPlayRef.current = onCanPlay;
       }
-    })();
+    };
+
+    const onError = () => {
+      if (!cancelled) setStatus("error");
+    };
+
+    incoming.addEventListener("canplay", onCanPlay, { once: true });
+    incoming.addEventListener("error", onError, { once: true });
 
     return () => {
       cancelled = true;
+      incoming.removeEventListener("canplay", onCanPlay);
+      incoming.removeEventListener("error", onError);
     };
   }, [prompt, enabled]);
 
-  // Pause/resume on enable toggle.
   useEffect(() => {
     const active = activeIdx === 0 ? aRef.current : bRef.current;
     if (!enabled) {
@@ -82,7 +78,6 @@ export default function Music({ prompt, enabled, onToggle }: Props) {
     }
   }, [enabled, activeIdx]);
 
-  // Resume a blocked autoplay on first user gesture anywhere on the page.
   useEffect(() => {
     if (status !== "blocked") return;
     const resume = () => {
@@ -109,8 +104,8 @@ export default function Music({ prompt, enabled, onToggle }: Props) {
       if (t < 1) requestAnimationFrame(step);
       else if (outgoing) {
         outgoing.pause();
-        if (outgoing.src.startsWith("blob:")) URL.revokeObjectURL(outgoing.src);
         outgoing.removeAttribute("src");
+        outgoing.load();
       }
     };
     requestAnimationFrame(step);
