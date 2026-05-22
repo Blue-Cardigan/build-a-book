@@ -154,18 +154,20 @@ export default function Story({ session, onUpdate, onMusicPrompt, onReset }: Pro
 
   if (isFinished) {
     return (
-      <div className="card fade-in">
+      <div className="stage">
         <div className="scene-title"><span>fin.</span></div>
-        <div className="prose" ref={proseRef}>
-          {session.history.map((h, i) => (
-            <div key={i} style={{ marginBottom: "2.4em" }}>
-              <div className="scene-title">{TRAJECTORY[h.stageIndex]?.label}</div>
-              {h.prose.split("\n").map((p, j) => <p key={j}>{p}</p>)}
-            </div>
-          ))}
-        </div>
-        <div className="footer-actions">
-          <button className="linkbtn" onClick={onReset}>Begin a new book</button>
+        <div className="card fade-in">
+          <div className="prose" ref={proseRef}>
+            {session.history.map((h, i) => (
+              <div key={i} style={{ marginBottom: "2.4em" }}>
+                <div className="scene-title">{TRAJECTORY[h.stageIndex]?.label}</div>
+                {h.prose.split("\n").map((p, j) => <p key={j}>{p}</p>)}
+              </div>
+            ))}
+          </div>
+          <div className="footer-actions">
+            <button className="linkbtn" onClick={onReset}>Begin a new book</button>
+          </div>
         </div>
       </div>
     );
@@ -174,7 +176,7 @@ export default function Story({ session, onUpdate, onMusicPrompt, onReset }: Pro
   const showCard = streaming || prose.length > 0;
 
   return (
-    <div>
+    <div className="stage">
       <div className="bar">
         <span style={{ width: `${((stageIndex + (meta ? 0.5 : 0)) / TRAJECTORY.length) * 100}%` }} />
       </div>
