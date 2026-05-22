@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/music.tsx","./src/components/onboarding.tsx","./src/components/story.tsx","./src/lib/profile.ts","./src/lib/trajectory.ts","./api/music.ts","./api/story.ts"],"version":"5.9.3"}
